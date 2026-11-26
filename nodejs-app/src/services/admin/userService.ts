@@ -2,6 +2,7 @@ import { syncRoles } from '../../authorization/acl.ts'
 import { flushTenantAcl } from '../../authorization/permissionCache.ts'
 import { db, type Executor } from '../../db/database.ts'
 import type { User } from '../../db/schema.ts'
+import { disconnectUserSockets, reauthorizeSockets } from '../../realtime/broadcaster.ts'
 import { requireTenant, t, type Ctx } from '../../support/context.ts'
 import { BusinessRuleError } from '../../support/errors.ts'
 import { hashPassword } from '../../support/hash.ts'
@@ -88,6 +89,11 @@ export async function updateTeamMember(ctx: Ctx, user: User, actor: User, data: 
     })
 
   await flushTenantAcl(user.tenant_id)
+
+  // Websockets follow the account: closed when deactivated, re-checked when roles changed
+  if (data.is_active === false) await disconnectUserSockets(user.id)
+  else if (data.role_ids !== undefined || data.is_active !== undefined) await reauthorizeSockets(user.tenant_id, user.id)
+
   return updated
 }
 
@@ -105,6 +111,7 @@ export async function deleteTeamMember(ctx: Ctx, user: User, actor: User): Promi
     })
 
   await flushTenantAcl(user.tenant_id)
+  await disconnectUserSockets(user.id)
 }
 
 /**

@@ -1,0 +1,111 @@
+# Production: managed PostgreSQL / Redis (TLS), HTTPS on the Gateway with HTTP → HTTPS
+# redirect, real client IPs preserved for the rate limits. Replace every example.com /
+# registry / CIDR value below before the first deploy (see k8s/README.md, "Production").
+#
+#   kubectl apply -k k8s/overlays/production
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: nodejs-react
+
+resources:
+  - ../../base
+  - envoyproxy.yaml
+  - http-redirect.yaml
+
+configMapGenerator:
+  - name: app-config
+    behavior: merge
+    literals:
+      - APP_URL=https://app.example.com
+      - FRONTEND_URL=https://app.example.com
+      - REALTIME_ALLOWED_ORIGINS=app.example.com
+      # Managed services (private endpoints)
+      - DB_HOST=db.internal.example.com
+      - DB_USERNAME=nodejs_react_app
+      - DB_SSLMODE=verify-full
+      - REDIS_HOST=redis.internal.example.com
+      - REDIS_TLS=true
+      - MAIL_HOST=smtp.example.com
+      - MAIL_PORT=587
+      - MAIL_FROM_ADDRESS=no-reply@example.com
+      # The cluster's pod CIDR (only the Gateway proxies can reach the pods)
+      - TRUSTED_PROXIES=10.0.0.0/14
+
+# Prefer an external secret store (External Secrets Operator, Sealed Secrets, the cloud's
+# CSI driver) that creates `app-secrets`; this generator is the minimal fallback and its
+# input file must never be committed.
+secretGenerator:
+  - name: app-secrets
+    envs:
+      - secrets.env
+
+patches:
+  # HTTPS listener (certificate from cert-manager, or any TLS Secret named web-tls), the
+  # public hostname, and the EnvoyProxy settings below
+  - target:
+      kind: Gateway
+      name: web
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value:
+          cert-manager.io/cluster-issuer: letsencrypt
+      - op: replace
+        path: /spec/listeners
+        value:
+          - name: http
+            protocol: HTTP
+            port: 80
+            hostname: app.example.com
+            allowedRoutes:
+              namespaces:
+                from: Same
+          - name: https
+            protocol: HTTPS
+            port: 443
+            hostname: app.example.com
+            tls:
+              mode: Terminate
+              certificateRefs:
+                - kind: Secret
+                  name: web-tls
+            allowedRoutes:
+              namespaces:
+                from: Same
+      - op: add
+        path: /spec/infrastructure
+        value:
+          parametersRef:
+            group: gateway.envoyproxy.io
+            kind: EnvoyProxy
+            name: web-proxy
+  # The application routes are served over HTTPS only
+  - target:
+      kind: HTTPRoute
+      name: web
+    patch: |-
+      - op: replace
+        path: /spec/parentRefs
+        value:
+          - name: web
+            sectionName: https
+      - op: add
+        path: /spec/hostnames
+        value: ["app.example.com"]
+  # More headroom at launch; the HPAs still scale from here
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: api
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 3
+
+images:
+  - name: nodejs-react-app
+    newName: registry.example.com/nodejs-react/app
+    newTag: 1.0.0
+  - name: nodejs-react-frontend
+    newName: registry.example.com/nodejs-react/frontend
+    newTag: 1.0.0

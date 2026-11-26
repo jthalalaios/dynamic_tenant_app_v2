@@ -1,0 +1,34 @@
+# Environment-neutral stack: API, realtime (Socket.IO), SPA, the Gateway (load balancer)
+# and the security baseline. PostgreSQL and Redis are NOT here: production uses managed
+# services, overlays/local runs them in the cluster. Overlays provide the `app-secrets`
+# Secret (secretGenerator) and the environment's URLs / hostnames.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: nodejs-react
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: nodejs-react
+    includeSelectors: false
+
+resources:
+  - namespace.yaml
+  - serviceaccounts.yaml
+  - api.yaml
+  - realtime.yaml
+  - frontend.yaml
+  - gateway.yaml
+  - networkpolicies.yaml
+
+# Hash-suffixed name: a config change rolls every pod that uses it
+configMapGenerator:
+  - name: app-config
+    envs:
+      - app.env
+
+images:
+  - name: nodejs-react-app
+    newTag: 1.0.0
+  - name: nodejs-react-frontend
+    newTag: 1.0.0

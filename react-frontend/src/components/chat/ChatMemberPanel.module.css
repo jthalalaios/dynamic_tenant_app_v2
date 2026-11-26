@@ -20,6 +20,15 @@
 .close {
   flex: none;
 }
+.search {
+  padding: 0 0.75rem 0.5rem 1rem;
+}
+.search :global(.p-inputtext) {
+  width: 100%;
+}
+.more {
+  margin: 0.25rem 0 0.75rem;
+}
 .scroll {
   flex: 1;
   min-height: 0;

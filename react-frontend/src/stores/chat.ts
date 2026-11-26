@@ -28,8 +28,12 @@ interface ChatState {
   mutes: ChatMute[]
   /** Workspace roles to pick a room audience from (room managers only) */
   roles: ChatRoleOption[]
-  /** Members who may enter each room (loaded when the room is opened) */
+  /** Members who may enter each room (loaded when the room is opened); the first page only */
   membersByRoom: Record<number, ChatMember[]>
+  /** Full number of members matching the room's member search */
+  memberTotals: Record<number, number>
+  /** Name filter of each room's member list */
+  memberSearch: Record<number, string>
   messages: Record<number, ChatMessage[]>
   hasMore: Record<number, boolean>
   online: Record<number, ChatMember[]>
@@ -45,7 +49,8 @@ interface ChatState {
   start: () => Promise<void>
   stop: () => void
   refreshRooms: () => Promise<void>
-  loadMembers: (roomId: number) => Promise<void>
+  /** Reload a room's members; `search` replaces the room's name filter */
+  loadMembers: (roomId: number, search?: string) => Promise<void>
   loadOlder: (roomId: number) => Promise<void>
   openRoom: (roomId: number) => Promise<void>
   closeRoom: () => void
@@ -95,6 +100,8 @@ const me = () => useUserStore.getState().user?.id ?? null
  */
 export const useChatStore = create<ChatState>((set, get) => {
   const activeRoom = () => get().rooms.find((r) => r.id === get().activeRoomId) ?? null
+  /** Latest member-list request per room, so stale responses are dropped */
+  const memberRequests: Record<number, number> = {}
 
   const patchRoom = (roomId: number, patch: (room: ChatRoom) => Partial<ChatRoom>) =>
     set((s) => ({ rooms: s.rooms.map((r) => (r.id === roomId ? { ...r, ...patch(r) } : r)) }))
@@ -215,7 +222,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     for (const timer of typingTimers.values()) clearTimeout(timer)
     typingTimers.clear()
     lastReadSent = {}
-    set({ rooms: [], mutes: [], roles: [], activeRoomId: null, ready: false, membersByRoom: {}, messages: {}, hasMore: {}, online: {}, typing: {} })
+    set({ rooms: [], mutes: [], roles: [], activeRoomId: null, ready: false, membersByRoom: {}, memberTotals: {}, memberSearch: {}, messages: {}, hasMore: {}, online: {}, typing: {} })
   }
 
   // -------------------------------------------------------------- live events
@@ -320,6 +327,8 @@ export const useChatStore = create<ChatState>((set, get) => {
     mutes: [],
     roles: [],
     membersByRoom: {},
+    memberTotals: {},
+    memberSearch: {},
     messages: {},
     hasMore: {},
     online: {},
@@ -379,12 +388,19 @@ export const useChatStore = create<ChatState>((set, get) => {
       if (get().started) syncFeeds()
     },
 
-    loadMembers: async (roomId) => {
+    loadMembers: async (roomId, search) => {
+      const term = search ?? get().memberSearch[roomId] ?? ''
+      const request = (memberRequests[roomId] ?? 0) + 1
+      memberRequests[roomId] = request
+      set((s) => ({ memberSearch: { ...s.memberSearch, [roomId]: term } }))
       try {
-        const members = await chatApi.members(roomId)
-        set((s) => ({ membersByRoom: { ...s.membersByRoom, [roomId]: members } }))
+        const { members, total } = await chatApi.members(roomId, term || undefined)
+        // A newer search (fast typing) wins
+        if (memberRequests[roomId] !== request) return
+        set((s) => ({ membersByRoom: { ...s.membersByRoom, [roomId]: members }, memberTotals: { ...s.memberTotals, [roomId]: total } }))
       } catch {
-        set((s) => ({ membersByRoom: { ...s.membersByRoom, [roomId]: [] } }))
+        if (memberRequests[roomId] !== request) return
+        set((s) => ({ membersByRoom: { ...s.membersByRoom, [roomId]: [] }, memberTotals: { ...s.memberTotals, [roomId]: 0 } }))
       }
     },
 

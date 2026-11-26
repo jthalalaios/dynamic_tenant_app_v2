@@ -33,6 +33,7 @@
     "deleted": "Διαγράφηκε.",
     "notes": "Σημειώσεις",
     "noResults": "Δεν υπάρχει τίποτα ακόμη.",
+    "pageReport": "{first}–{last} από {totalRecords}",
     "active": "Ενεργό",
     "inactive": "Ανενεργό",
     "confirmDeleteTitle": "Επιβεβαίωση"
@@ -459,6 +460,8 @@
     "members": "Μέλη",
     "online": "Σε σύνδεση",
     "offline": "Εκτός σύνδεσης",
+    "searchMembers": "Αναζήτηση μελών",
+    "moreMembers": "+{count} ακόμη — αναζητήστε με όνομα",
     "onlineCount": "{count} σε σύνδεση",
     "you": "Εσείς",
     "admin": "Διαχειριστής",

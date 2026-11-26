@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { config } from '../../config/index.ts'
 import { db } from '../../db/database.ts'
 import { MailTransportError } from '../../mail/mailer.ts'
+import { disconnectUserSockets } from '../../realtime/broadcaster.ts'
 import { sendPasswordResetEmail } from '../../mail/notifications.ts'
 import { login, logout, type LoginResult } from '../../services/auth/authService.ts'
 import { registerMember } from '../../services/auth/memberRegistrar.ts'
@@ -12,6 +13,7 @@ import { enabledThemes, allowedThemes, themeAllowed } from '../../tenancy/themes
 import { workspaceSlugFor } from '../../tenancy/workspaces.ts'
 import { requireTenant, requireUser, t } from '../../support/context.ts'
 import { HttpError } from '../../support/errors.ts'
+import { touchDirectory } from '../../support/listCache.ts'
 import { hashPassword, safeEqual, sha1 } from '../../support/hash.ts'
 import { verifySignedPath } from '../../support/signedUrl.ts'
 import { body, created, noContent } from '../helpers.ts'
@@ -158,6 +160,8 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         await revokeAllTokens(user.id, trx)
       })
     await deleteResetToken(user.email)
+    // Every device is signed out: their websockets close as well
+    await disconnectUserSockets(user.id)
 
     return { message: t(request.ctx, 'passwords.reset') }
   })
@@ -222,6 +226,9 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const updated = Object.keys(changes).length
       ? await db().updateTable('users').set({ ...changes, updated_at: new Date() }).where('id', '=', user.id).returningAll().executeTakeFirstOrThrow()
       : user
+
+    // Renames change search results and sort order of the member lists
+    if (changes.name !== undefined && changes.name !== user.name) await touchDirectory(user.tenant_id)
 
     if (changes.locale !== undefined && changes.locale !== null && changes.locale !== user.locale) ctx.locale = changes.locale
     ctx.user = updated

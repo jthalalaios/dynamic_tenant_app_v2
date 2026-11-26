@@ -1,0 +1,47 @@
+# Local cluster (kind / minikube / k3d): the whole stack, with in-cluster PostgreSQL,
+# Redis and Mailpit, plus a Job that seeds the demo accounts and 100 000 members.
+# See k8s/README.md for the full walkthrough.
+#
+#   ./k8s/overlays/local/generate-secrets.sh     # once: writes secrets.env (gitignored)
+#   kubectl apply -k k8s/overlays/local
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: nodejs-react
+
+resources:
+  - ../../base
+  - postgres.yaml
+  - redis.yaml
+  - mailpit.yaml
+  - seed-job.yaml
+  - networkpolicies.yaml
+
+configMapGenerator:
+  - name: app-config
+    behavior: merge
+    literals:
+      # Reached through `kubectl port-forward` on localhost:8080 (see README)
+      - APP_URL=http://localhost:8080
+      - FRONTEND_URL=http://localhost:8080
+      - REALTIME_ALLOWED_ORIGINS=localhost
+      - DB_HOST=postgres
+      - REDIS_HOST=redis
+      # Every email lands in Mailpit (kubectl port-forward svc/mailpit 8025)
+      - MAIL_HOST=mailpit
+      - MAIL_PORT=1025
+      - MAIL_FROM_ADDRESS=no-reply@nodejs-react.local
+      # kind's pod CIDR
+      - TRUSTED_PROXIES=10.244.0.0/16
+
+# APP_KEY, DB_PASSWORD, REDIS_PASSWORD, MAIL_USERNAME, MAIL_PASSWORD
+secretGenerator:
+  - name: app-secrets
+    envs:
+      - secrets.env
+
+images:
+  - name: nodejs-react-app
+    newTag: local
+  - name: nodejs-react-frontend
+    newTag: local

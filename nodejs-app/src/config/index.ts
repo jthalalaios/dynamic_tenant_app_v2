@@ -35,13 +35,31 @@ function build() {
       database: env('DB_DATABASE', 'nodejs-react-app'),
       user: env('DB_USERNAME', 'postgres'),
       password: env('DB_PASSWORD'),
-      poolMax: envInt('DB_POOL_MAX', 10)
+      poolMax: envInt('DB_POOL_MAX', 10),
+      /**
+       * TLS to the database (managed PostgreSQL usually requires it), libpq's names:
+       * disable | require (encrypted, certificate not checked) | verify-full (encrypted,
+       * certificate and hostname checked against DB_SSL_CA, or the system CAs when unset)
+       */
+      sslMode: env('DB_SSLMODE', 'disable'),
+      /** PEM file of the CA that signed the server certificate (verify-full) */
+      sslCaFile: env('DB_SSL_CA'),
+      /** Give up on a connection attempt after this long instead of hanging the request */
+      connectTimeoutMs: envInt('DB_CONNECT_TIMEOUT_MS', 5_000),
+      /** Server-side cap per statement, 0 = none (migrations and bulk seeds run without one) */
+      statementTimeoutMs: envInt('DB_STATEMENT_TIMEOUT_MS', 0)
     },
 
     redis: {
       host: env('REDIS_HOST', '127.0.0.1'),
       port: envInt('REDIS_PORT', 6379),
-      password: env('REDIS_PASSWORD') || undefined
+      /** Redis 6+ ACL user (managed services); empty = the default user */
+      username: env('REDIS_USERNAME') || undefined,
+      password: env('REDIS_PASSWORD') || undefined,
+      /** TLS (managed Redis with in-transit encryption); certificate and hostname are verified */
+      tls: envBool('REDIS_TLS', false),
+      /** PEM file of the CA, when not a public one */
+      tlsCaFile: env('REDIS_TLS_CA')
     },
 
     /** redis | memory */
@@ -55,7 +73,27 @@ function build() {
       /** Hostnames allowed to open a websocket; ['*'] = any */
       allowedOrigins: envList('REALTIME_ALLOWED_ORIGINS', '*'),
       /** Members may send client events (typing whispers) on presence channels they joined */
-      acceptClientEvents: true
+      acceptClientEvents: true,
+      /*
+       | Engine.IO transports. "websocket" alone needs no sticky sessions behind a load
+       | balancer (one TCP connection per client); keep "polling" only where a proxy blocks
+       | websockets, and then the balancer must pin each client to one replica.
+       */
+      transports: envList('REALTIME_TRANSPORTS', 'polling,websocket').filter((t) => t === 'polling' || t === 'websocket') as (
+        | 'polling'
+        | 'websocket'
+      )[],
+      /** Redis channel prefix shared by the adapter (realtime nodes) and the emitter (API) */
+      redisKey: env('REALTIME_REDIS_KEY', 'socket.io'),
+      /** Handshakes per client IP per minute (cluster wide, in Redis) */
+      connectionsPerIpPerMinute: envInt('REALTIME_CONNECTIONS_PER_IP_PER_MINUTE', 300),
+      /** Handshakes per user per minute, after the token was verified */
+      connectionsPerUserPerMinute: envInt('REALTIME_CONNECTIONS_PER_USER_PER_MINUTE', 30),
+      /** Channels one socket may hold at once */
+      maxChannelsPerSocket: envInt('REALTIME_MAX_CHANNELS_PER_SOCKET', 50),
+      /** Per-socket budget: subscribe calls per 10s, and client events (typing) per 5s */
+      subscribesPer10s: 30,
+      clientEventsPer5s: 20
     },
 
     mail: {

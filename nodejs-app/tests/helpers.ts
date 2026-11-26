@@ -1,6 +1,7 @@
 import { after, afterEach, before, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { PGlite } from '@electric-sql/pglite'
+import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm'
 import { Kysely, PGliteDialect, sql } from 'kysely'
 import type { FastifyInstance } from 'fastify'
 import { buildApp } from '../src/app.ts'
@@ -62,6 +63,8 @@ export function useTestApp(): { app: () => FastifyInstance; db: () => Database }
   before(async () => {
     applyTestConfig()
     pglite = new PGlite({
+      // Migration 0006 creates trigram indexes
+      extensions: { pg_trgm },
       // Same JS types as the pg driver in production
       parsers: { 1082: (v: string) => v, 1700: (v: string) => Number(v), 20: (v: string) => Number.parseInt(v, 10) }
     })

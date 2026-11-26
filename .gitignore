@@ -12,3 +12,6 @@ coverage/
 logs/
 *.log
 .DS_Store
+
+# Kubernetes secrets (kustomize secretGenerator inputs)
+k8s/overlays/*/secrets.env

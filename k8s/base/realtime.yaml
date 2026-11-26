@@ -1,0 +1,176 @@
+# Socket.IO websocket server (live chat). Horizontally scalable:
+# - the Redis adapter (pub/sub) shares rooms and presence between replicas;
+# - the API publishes once, through the Redis emitter, and every replica delivers to its sockets;
+# - WebSocket-only transport: one TCP connection per client, so the load balancer needs no
+#   sticky sessions (REALTIME_TRANSPORTS=websocket here, VITE_REALTIME_TRANSPORTS in the SPA).
+# On shutdown the replica closes its sockets; clients reconnect after a random 1-5s delay
+# (spread out), land on another replica and re-authorise every channel.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: realtime
+  labels:
+    app.kubernetes.io/name: realtime
+    app.kubernetes.io/component: realtime
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: realtime
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      # One replica at a time: each one drained moves its clients onto the others
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: realtime
+        app.kubernetes.io/component: realtime
+        nodejs-react/db-client: "true"
+    spec:
+      serviceAccountName: realtime
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: realtime
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: realtime
+      containers:
+        - name: realtime
+          image: nodejs-react-app
+          imagePullPolicy: IfNotPresent
+          args: ["realtime"]
+          ports:
+            - name: ws
+              containerPort: 6001
+          envFrom:
+            - configMapRef:
+                name: app-config
+            - secretRef:
+                name: app-secrets
+          env:
+            # Channel authorisation only: a smaller pool than the API's
+            - name: DB_POOL_MAX
+              value: "5"
+            - name: NODE_OPTIONS
+              value: "--max-old-space-size=384"
+          resources:
+            requests:
+              cpu: 200m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          startupProbe:
+            httpGet:
+              path: /up
+              port: ws
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /up
+              port: ws
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # Ready while Redis (the cluster's pub/sub) answers and no shutdown is in progress
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: ws
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "10"]
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: realtime
+  labels:
+    app.kubernetes.io/name: realtime
+spec:
+  selector:
+    app.kubernetes.io/name: realtime
+  ports:
+    - name: ws
+      port: 6001
+      targetPort: ws
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: realtime
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: realtime
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    # Idle sockets cost memory, busy ones CPU: scale on whichever runs out first
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 75
+  behavior:
+    scaleDown:
+      # Scaling down disconnects that replica's clients: do it slowly
+      stabilizationWindowSeconds: 600
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 120
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: realtime
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: realtime

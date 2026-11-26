@@ -3,6 +3,8 @@ services:
     build:
       context: .
       dockerfile: ./configuration/app_conf/Dockerfile
+      # Bind-mounted sources + dev dependencies; Kubernetes builds `--target production`
+      target: development
     # Also used by the realtime service, so the image is built once (no parallel npm installs)
     image: nodejs-react-app:local
     # Local image: always build it (cached), never look for it on a registry
@@ -37,6 +39,8 @@ services:
       - REALTIME_ALLOWED_ORIGINS=${REALTIME_ALLOWED_ORIGINS:-*}
       # nginx is the only proxy in front of the API: trust its X-Forwarded-For
       - TRUSTED_PROXIES=${TRUSTED_PROXIES:-loopback,uniquelocal}
+      # Load-test members created on boot (idempotent): `users:seed`, see the README
+      - SEED_USERS_COUNT=${SEED_USERS_COUNT:-0}
     volumes: &node-volumes
       - ./nodejs-app:/app
       # The image's dependencies; a host node_modules (other OS / Node version) never leaks in
@@ -90,6 +94,7 @@ services:
     build:
       context: .
       dockerfile: ./configuration/frontend_conf/Dockerfile
+      target: development
     container_name: react-frontend
     restart: unless-stopped
     ports:
@@ -116,6 +121,7 @@ services:
     build:
       context: .
       dockerfile: ./configuration/frontend_conf/Dockerfile
+      target: development
     container_name: react-doctor
     restart: unless-stopped
     ports:
@@ -137,6 +143,7 @@ services:
     build:
       context: .
       dockerfile: ./configuration/frontend_conf/Dockerfile
+      target: development
     container_name: react-market
     restart: unless-stopped
     ports:

@@ -1,6 +1,7 @@
 import { db } from '../../db/database.ts'
 import type { Tenant, User } from '../../db/schema.ts'
 import { fail } from '../../http/validation.ts'
+import { disconnectTokenSockets } from '../../realtime/broadcaster.ts'
 import { themeAllowed } from '../../tenancy/themes.ts'
 import { t, type Ctx } from '../../support/context.ts'
 import { checkPassword, hashPassword, needsRehash } from '../../support/hash.ts'
@@ -48,5 +49,8 @@ export async function login(ctx: Ctx, email: string, password: string): Promise<
 }
 
 export async function logout(ctx: Ctx): Promise<void> {
-  if (ctx.tokenId) await revokeToken(ctx.tokenId)
+  if (!ctx.tokenId) return
+  await revokeToken(ctx.tokenId)
+  // Websockets opened with this token close too (other devices keep theirs)
+  await disconnectTokenSockets(ctx.tokenId)
 }

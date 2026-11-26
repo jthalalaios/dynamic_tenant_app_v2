@@ -42,3 +42,34 @@ export interface ChannelEvent {
 
 /** The single Socket.IO event name carrying channel events */
 export const CHANNEL_EVENT = 'channel:event'
+
+/*
+| Internal rooms: joined by the server only, never subscribable. Their names start with
+| '#', which parseChannel() rejects, so clients can neither join nor leave them.
+| - '#user.{id}'    every socket of a user (password reset, removal, deactivation)
+| - '#token.{jti}'  the sockets opened with one access token (logout)
+*/
+export function userRoom(userId: number): string {
+  return `#user.${userId}`
+}
+
+export function tokenRoom(tokenId: string): string {
+  return `#token.${tokenId}`
+}
+
+/** Server-side event (API → every realtime node, through Redis): re-check subscriptions */
+export const REAUTHORIZE_EVENT = 'realtime:reauthorize'
+
+/** Whose sockets to re-check: a whole workspace (role or room audience edits) or one member */
+export interface ReauthorizeScope {
+  tenantId: number
+  userId: number | null
+}
+
+export function parseReauthorizeScope(value: unknown): ReauthorizeScope | null {
+  if (!value || typeof value !== 'object') return null
+  const { tenantId, userId } = value as Record<string, unknown>
+  if (typeof tenantId !== 'number' || !Number.isSafeInteger(tenantId) || tenantId < 1) return null
+  if (userId !== null && userId !== undefined && (typeof userId !== 'number' || !Number.isSafeInteger(userId) || userId < 1)) return null
+  return { tenantId, userId: typeof userId === 'number' ? userId : null }
+}

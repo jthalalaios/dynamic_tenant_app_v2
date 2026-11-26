@@ -70,7 +70,13 @@ export async function sessionResource(ctx: Ctx, user: User, tenant: Tenant) {
   }
 }
 
-export function roleResource(role: Role, extra: { permissions?: string[]; usersCount?: number } = {}) {
+/** The role columns roleResource reads */
+export type RoleSummary = Pick<Role, 'id' | 'name' | 'slug' | 'description' | 'is_admin' | 'is_system'>
+
+/** The user columns userResource reads (lists select exactly these, never the password hash) */
+export type UserSummary = Pick<User, 'id' | 'name' | 'email' | 'timezone' | 'locale' | 'is_active' | 'last_login_at' | 'created_at'>
+
+export function roleResource(role: RoleSummary, extra: { permissions?: string[]; usersCount?: number } = {}) {
   return {
     id: role.id,
     name: role.name,
@@ -83,7 +89,7 @@ export function roleResource(role: Role, extra: { permissions?: string[]; usersC
   }
 }
 
-export function userResource(ctx: Ctx, user: User, roles?: Role[]) {
+export function userResource(ctx: Ctx, user: UserSummary, roles?: RoleSummary[]) {
   return {
     id: user.id,
     name: user.name,

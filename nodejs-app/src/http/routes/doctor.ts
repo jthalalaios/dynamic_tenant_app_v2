@@ -10,7 +10,7 @@ import { fromUserTimezone, requireTenant, toUserTimezone, userTimezone, type Ctx
 import { dayRange, dayRangeOf, startOfWindow, subMinutes } from '../../support/time.ts'
 import { actor, body, created, idParam, noContent, orNotFound, query, searchTerm } from '../helpers.ts'
 import { featureGuards, online, permission, tenantType } from '../middleware.ts'
-import { paginate } from '../pagination.ts'
+import { containsPattern, paginate } from '../pagination.ts'
 import { appointmentResource, patientResource, presenceResource } from '../resources.ts'
 import {
   beforeOrEqualToday,
@@ -237,7 +237,7 @@ export async function doctorRoutes(app: FastifyInstance): Promise<void> {
     const term = searchTerm(request)
     let q = patients(ctx)
     if (term) {
-      const like = `%${term}%`
+      const like = containsPattern(term)
       q = q.where((eb) => eb.or([eb('first_name', 'ilike', like), eb('last_name', 'ilike', like), eb('email', 'ilike', like), eb('phone', 'ilike', like)]))
     }
     return paginate(request, q.orderBy('last_name').orderBy('first_name').orderBy('id'), (rows) => rows.map((p) => patientResource(ctx, p)))

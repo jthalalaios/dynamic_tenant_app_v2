@@ -3,6 +3,7 @@ import { db, type Executor } from '../db/database.ts'
 import type { User } from '../db/schema.ts'
 import { isTenantType } from '../domain/enums.ts'
 import { cache } from '../support/cache.ts'
+import { touchDirectory } from '../support/listCache.ts'
 import { permissionNamesFor } from './permissionRegistry.ts'
 
 /**
@@ -31,6 +32,8 @@ export async function flushTenantAcl(tenantId: number | null): Promise<void> {
   // add() is a no-op when the key exists, so increment always has a base to work from
   await cache().add(key, 1)
   await cache().increment(key)
+  // Every ACL change (members added / removed, roles assigned) also changes the directory
+  await touchDirectory(tenantId)
 }
 
 export async function aclSnapshot(user: User, executor: Executor = db()): Promise<AclSnapshot> {

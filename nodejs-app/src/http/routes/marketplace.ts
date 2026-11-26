@@ -7,7 +7,7 @@ import { requireTenant, userTimezone, type Ctx } from '../../support/context.ts'
 import { dayRange } from '../../support/time.ts'
 import { actor, body, created, idParam, noContent, orNotFound, query, searchTerm } from '../helpers.ts'
 import { featureGuards, permission, tenantType } from '../middleware.ts'
-import { paginate } from '../pagination.ts'
+import { containsPattern, paginate } from '../pagination.ts'
 import { orderResource, productResource } from '../resources.ts'
 import {
   alpha,
@@ -182,7 +182,7 @@ export async function marketplaceRoutes(app: FastifyInstance): Promise<void> {
     const filters = query(request)
     let q = products(ctx)
 
-    if (term) q = q.where((eb) => eb.or([eb('name', 'ilike', `%${term}%`), eb('sku', 'ilike', `%${term}%`)]))
+    if (term) q = q.where((eb) => eb.or([eb('name', 'ilike', containsPattern(term)), eb('sku', 'ilike', containsPattern(term))]))
     if (typeof filters.category === 'string' && filters.category !== '') q = q.where('category', '=', filters.category)
     if (Object.hasOwn(filters, 'active')) q = q.where('is_active', '=', queryBoolean(filters.active))
 
@@ -229,7 +229,7 @@ export async function marketplaceRoutes(app: FastifyInstance): Promise<void> {
     let q = orders(ctx)
 
     if (typeof status === 'string' && (ORDER_STATUSES as readonly string[]).includes(status)) q = q.where('status', '=', status as OrderStatus)
-    if (term) q = q.where((eb) => eb.or([eb('number', 'ilike', `%${term}%`), eb('customer_name', 'ilike', `%${term}%`)]))
+    if (term) q = q.where((eb) => eb.or([eb('number', 'ilike', containsPattern(term)), eb('customer_name', 'ilike', containsPattern(term))]))
 
     return paginate(request, q.orderBy('created_at', 'desc').orderBy('id', 'desc'), async (rows) => {
       const [counts, by] = await Promise.all([itemCounts(rows.map((o) => o.id)), placers(rows)])

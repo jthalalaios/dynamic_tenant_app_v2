@@ -1,0 +1,29 @@
+# Envoy Gateway's data plane for the `web` Gateway (attached through
+# spec.infrastructure.parametersRef). Specific to Envoy Gateway; with another controller,
+# drop this file and the parametersRef patch and apply the same two ideas its own way.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: web-proxy
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyService:
+        # The cloud load balancer delivers straight to the nodes running Envoy, so Envoy
+        # sees the client's real address (no SNAT to a node IP). It appends that address to
+        # X-Forwarded-For, which is what the API and realtime rate limits key on.
+        externalTrafficPolicy: Local
+      envoyDeployment:
+        # Two proxies, on different nodes: the load balancer itself has no single pod to lose
+        replicas: 2
+        pod:
+          affinity:
+            podAntiAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+                - weight: 100
+                  podAffinityTerm:
+                    topologyKey: kubernetes.io/hostname
+                    labelSelector:
+                      matchLabels:
+                        gateway.envoyproxy.io/owning-gateway-name: web

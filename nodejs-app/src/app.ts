@@ -70,7 +70,14 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
   })
 
   app.addHook('onSend', async (request, reply) => {
-    if (request.url.startsWith('/api/') && request.ctx) reply.header('content-language', request.ctx.locale)
+    if (!request.url.startsWith('/api/')) return
+    if (request.ctx) reply.header('content-language', request.ctx.locale)
+    // JSON API hardening: responses carry personal data and bearer-token sessions
+    reply.header('x-content-type-options', 'nosniff')
+    reply.header('x-frame-options', 'DENY')
+    reply.header('referrer-policy', 'no-referrer')
+    reply.header('cross-origin-resource-policy', 'same-site')
+    if (!reply.hasHeader('cache-control')) reply.header('cache-control', 'no-store')
   })
 
   app.setErrorHandler(errorHandler)

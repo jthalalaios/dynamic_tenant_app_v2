@@ -6,6 +6,7 @@ import * as m0002 from './migrations/0002_create_access_control_tables.ts'
 import * as m0003 from './migrations/0003_create_clinic_tables.ts'
 import * as m0004 from './migrations/0004_create_shop_tables.ts'
 import * as m0005 from './migrations/0005_create_chat_tables.ts'
+import * as m0006 from './migrations/0006_scale_user_directory.ts'
 
 /**
  * Every migration, in order. Listed explicitly (no directory scan), so the set
@@ -16,7 +17,8 @@ const MIGRATIONS: Record<string, Migration> = {
   '0002_create_access_control_tables': m0002,
   '0003_create_clinic_tables': m0003,
   '0004_create_shop_tables': m0004,
-  '0005_create_chat_tables': m0005
+  '0005_create_chat_tables': m0005,
+  '0006_scale_user_directory': m0006
 }
 
 export const MIGRATION_TABLE = 'kysely_migration'

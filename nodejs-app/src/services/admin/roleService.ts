@@ -1,4 +1,5 @@
 import { flushTenantAcl } from '../../authorization/permissionCache.ts'
+import { reauthorizeSockets } from '../../realtime/broadcaster.ts'
 import { db, type Executor } from '../../db/database.ts'
 import type { Role } from '../../db/schema.ts'
 import { requireTenant, t, type Ctx } from '../../support/context.ts'
@@ -90,6 +91,8 @@ export async function updateRole(ctx: Ctx, role: Role, data: RoleInput): Promise
 
   // Any change to a role (e.g. toggling is_admin) changes the effective permissions of its users
   await flushTenantAcl(role.tenant_id)
+  // Members of the role may have lost channels they hold
+  await reauthorizeSockets(role.tenant_id)
   return updated
 }
 
@@ -100,4 +103,5 @@ export async function deleteRole(ctx: Ctx, role: Role): Promise<void> {
 
   await db().deleteFrom('roles').where('id', '=', role.id).execute()
   await flushTenantAcl(role.tenant_id)
+  await reauthorizeSockets(role.tenant_id)
 }

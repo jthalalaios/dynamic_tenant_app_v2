@@ -1,5 +1,6 @@
-import { useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { Button } from 'primereact/button'
+import { InputText } from 'primereact/inputtext'
 import { Menu } from 'primereact/menu'
 import type { MenuItem } from 'primereact/menuitem'
 import ChatAvatar from './ChatAvatar'
@@ -29,6 +30,9 @@ export default function ChatMemberPanel({ room, onClose, onMute, onUnmute, class
   const isAdmin = useAccessStore((s) => s.isAdmin)
   const can = useAccessStore((s) => s.can)
   const members = useChatStore((s) => s.membersByRoom[room.id] ?? EMPTY)
+  const total = useChatStore((s) => s.memberTotals[room.id] ?? members.length)
+  const appliedSearch = useChatStore((s) => s.memberSearch[room.id] ?? '')
+  const loadMembers = useChatStore((s) => s.loadMembers)
   const onlineMembers = useChatStore((s) => s.online[room.id] ?? EMPTY)
   const rooms = useChatStore((s) => s.rooms)
   const mutes = useChatStore((s) => s.mutes)
@@ -40,18 +44,40 @@ export default function ChatMemberPanel({ room, onClose, onMute, onUnmute, class
   const menu = useRef<Menu>(null)
   const [menuItems, setMenuItems] = useState<MenuItem[]>([])
 
+  // Large workspaces: the server sends the first members only, so a name search is offered
+  const [search, setSearch] = useState(appliedSearch)
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => {
+    setSearch(useChatStore.getState().memberSearch[room.id] ?? '')
+    return () => clearTimeout(searchTimer.current)
+  }, [room.id])
+
+  function onSearch(value: string): void {
+    setSearch(value)
+    clearTimeout(searchTimer.current)
+    searchTimer.current = setTimeout(() => void loadMembers(room.id, value.trim()), 300)
+  }
+
   const liveMutes = selectLiveMutes(mutes, now)
   const isModerator = isAdmin || can('chat.mute')
 
   // Only the members who may enter this room (its audience)
-  const all = [...members].sort((a, b) => Number(b.is_admin) - Number(a.is_admin) || a.name.localeCompare(b.name))
-  const onlineIds = new Set(onlineMembers.map((m) => m.id))
+  const byRank = (a: ChatMember, b: ChatMember) => Number(b.is_admin) - Number(a.is_admin) || a.name.localeCompare(b.name)
+  const all = [...members].sort(byRank)
+  const term = appliedSearch.toLocaleLowerCase()
+  // Online comes from the room's presence channel (complete); the member list is capped
+  const online = onlineMembers.filter((m) => !term || m.name.toLocaleLowerCase().includes(term)).sort(byRank)
+  const onlineIds = new Set(online.map((m) => m.id))
+  const offline = all.filter((m) => !onlineIds.has(m.id))
+  const offlineCount = Math.max(offline.length, total - online.length)
   const groups = presenceKnown
     ? [
-        { key: 'online', label: t('chat.online'), members: all.filter((m) => onlineIds.has(m.id)) },
-        { key: 'offline', label: t('chat.offline'), members: all.filter((m) => !onlineIds.has(m.id)) }
+        { key: 'online', label: t('chat.online'), count: online.length, members: online },
+        { key: 'offline', label: t('chat.offline'), count: offlineCount, members: offline }
       ].filter((g) => g.members.length)
-    : [{ key: 'all', label: t('chat.members'), members: all }]
+    : [{ key: 'all', label: t('chat.members'), count: Math.max(total, all.length), members: all }]
+  const hidden = presenceKnown ? offlineCount - offline.length : total - all.length
+  const searchable = total > members.length || appliedSearch !== '' || search !== ''
 
   const muteLabel = (mute: ChatMute) => (mute.expires_at ? t('chat.mutedUntil', { time: time.full(mute.expires_at) }) : t('chat.mutedForever'))
 
@@ -83,11 +109,23 @@ export default function ChatMemberPanel({ room, onClose, onMute, onUnmute, class
         <Button icon="pi pi-times" text rounded size="small" className={styles.close} aria-label={t('chat.hideMembers')} onClick={onClose} />
       </header>
 
+      {searchable && (
+        <div className={styles.search}>
+          <InputText
+            value={search}
+            placeholder={t('chat.searchMembers')}
+            aria-label={t('chat.searchMembers')}
+            onChange={(e) => onSearch(e.target.value)}
+            className="p-inputtext-sm"
+          />
+        </div>
+      )}
+
       <div className={styles.scroll}>
         {groups.map((group) => (
           <section key={group.key} className={styles.group}>
             <h3>
-              {group.label} — {group.members.length}
+              {group.label} — {group.count}
             </h3>
             <ul>
               {group.members.map((member) => {
@@ -118,6 +156,8 @@ export default function ChatMemberPanel({ room, onClose, onMute, onUnmute, class
             </ul>
           </section>
         ))}
+
+        {hidden > 0 && <p className={`muted ${styles.small} ${styles.more}`}>{t('chat.moreMembers', { count: hidden })}</p>}
 
         {isModerator && (
           <section className={cx(styles.group, styles.mod)}>

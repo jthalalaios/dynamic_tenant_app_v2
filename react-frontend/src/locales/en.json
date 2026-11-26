@@ -33,6 +33,7 @@
     "deleted": "Deleted.",
     "notes": "Notes",
     "noResults": "Nothing to show yet.",
+    "pageReport": "{first}–{last} of {totalRecords}",
     "active": "Active",
     "inactive": "Inactive",
     "confirmDeleteTitle": "Please confirm"
@@ -459,6 +460,8 @@
     "members": "Members",
     "online": "Online",
     "offline": "Offline",
+    "searchMembers": "Search members",
+    "moreMembers": "+{count} more — search by name to find someone",
     "onlineCount": "{count} online",
     "you": "You",
     "admin": "Admin",

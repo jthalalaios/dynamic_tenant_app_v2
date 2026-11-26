@@ -1,4 +1,5 @@
-import { Redis } from 'ioredis'
+import { readFileSync } from 'node:fs'
+import { Redis, type RedisOptions } from 'ioredis'
 import { config } from '../config/index.ts'
 
 /**
@@ -7,9 +8,18 @@ import { config } from '../config/index.ts'
  */
 let client: Redis | null = null
 
-export function redisOptions() {
-  const { host, port, password } = config.redis
-  return { host, port, password, maxRetriesPerRequest: 3, enableAutoPipelining: true }
+export function redisOptions(): RedisOptions {
+  const { host, port, username, password, tls, tlsCaFile } = config.redis
+  return {
+    host,
+    port,
+    username,
+    password,
+    maxRetriesPerRequest: 3,
+    enableAutoPipelining: true,
+    // Certificate and hostname verified (Node's defaults); SNI for managed endpoints
+    ...(tls ? { tls: { servername: host, ...(tlsCaFile ? { ca: readFileSync(tlsCaFile, 'utf8') } : {}) } } : {})
+  }
 }
 
 export function redis(): Redis {

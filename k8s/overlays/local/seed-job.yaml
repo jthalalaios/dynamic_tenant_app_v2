@@ -1,0 +1,98 @@
+# Demo accounts + 100 000 load-test members (loadtest.<n>@clinic.test / @market.test,
+# password "password"), spread over both workspaces. Idempotent: a re-run only adds what is
+# missing. Deleted an hour after it finishes, so `kubectl apply` can run it again later.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: seed
+  labels:
+    app.kubernetes.io/name: seed
+    app.kubernetes.io/component: seed
+spec:
+  backoffLimit: 4
+  ttlSecondsAfterFinished: 3600
+  activeDeadlineSeconds: 1800
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: seed
+        app.kubernetes.io/component: seed
+        nodejs-react/db-client: "true"
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # The schema may not exist yet when the Job starts before the first API pod
+        - name: migrate
+          image: nodejs-react-app
+          imagePullPolicy: IfNotPresent
+          args: ["migrate"]
+          envFrom:
+            - configMapRef:
+                name: app-config
+            - secretRef:
+                name: app-secrets
+          env:
+            - name: DB_POOL_MAX
+              value: "2"
+            - name: DB_STATEMENT_TIMEOUT_MS
+              value: "0"
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      containers:
+        - name: seed
+          image: nodejs-react-app
+          imagePullPolicy: IfNotPresent
+          args: ["seed"]
+          envFrom:
+            - configMapRef:
+                name: app-config
+            - secretRef:
+                name: app-secrets
+          env:
+            - name: DB_POOL_MAX
+              value: "2"
+            - name: DB_STATEMENT_TIMEOUT_MS
+              value: "0"
+            # Demo workspaces and accounts: never on a real deployment
+            - name: SEED_DEMO_DATA
+              value: "true"
+            - name: SEED_USERS_COUNT
+              value: "100000"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

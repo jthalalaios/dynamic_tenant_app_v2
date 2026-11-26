@@ -5,6 +5,8 @@
 
 # Not needed for the API image
 react-frontend
+k8s
+docs
 configuration/postgres
 configuration/nginx
 configuration/frontend_conf

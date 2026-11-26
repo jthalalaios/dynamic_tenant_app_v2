@@ -4,7 +4,7 @@ import { db, type Executor } from '../../db/database.ts'
 import type { ChatAudience } from '../../domain/enums.ts'
 import type { ChatMessage, ChatRoom, User } from '../../db/schema.ts'
 import { chatMessageResource, chatRoomResource } from '../../http/resources.ts'
-import { broadcast } from '../../realtime/broadcaster.ts'
+import { broadcast, reauthorizeSockets } from '../../realtime/broadcaster.ts'
 import { roomChannel, tenantChannel } from '../../realtime/channels.ts'
 import { requireTenant, t, userTimezone, type Ctx } from '../../support/context.ts'
 import { BusinessRuleError } from '../../support/errors.ts'
@@ -270,6 +270,8 @@ export async function updateRoom(ctx: Ctx, room: ChatRoom, data: RoomInput, acto
     })
 
   await signalRoom(ctx, updated, 'updated')
+  // Members outside the new audience must stop receiving the room
+  if (changesAudience) await reauthorizeSockets(room.tenant_id)
   return updated
 }
 
@@ -280,6 +282,7 @@ export async function deleteRoom(ctx: Ctx, room: ChatRoom): Promise<void> {
 
   await db().deleteFrom('chat_rooms').where('id', '=', room.id).execute()
   await signalRoom(ctx, room, 'deleted')
+  await reauthorizeSockets(room.tenant_id)
 }
 
 // -------------------------------------------------------------------- messages

@@ -1,0 +1,105 @@
+# Zero-trust networking inside the namespace: everything is denied, then only these flows
+# are opened:
+#
+#   Gateway proxies ──▶ frontend:8080, api:3000, realtime:6001
+#   api, realtime, jobs (nodejs-react/db-client) ──▶ PostgreSQL :5432, Redis :6379
+#   api ──▶ SMTP
+#   every pod ──▶ cluster DNS
+#
+# The Gateway's proxy pods run in the controller's namespace (Envoy Gateway:
+# envoy-gateway-system). Another controller: change the namespace in `allow-from-gateway`.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Only the load balancer reaches the public workloads. This is also what makes
+# TRUSTED_PROXIES (X-Forwarded-For) safe: the TCP peer is always a Gateway proxy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-from-gateway
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: ["api", "realtime", "frontend"]
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: envoy-gateway-system
+      ports:
+        - protocol: TCP
+          port: 3000
+        - protocol: TCP
+          port: 6001
+        - protocol: TCP
+          port: 8080
+---
+# Database and Redis, wherever they run: in the cluster (overlays/local) or managed
+# services (production). A rule with ports and no `to` allows any destination on them.
+# Tighten with an ipBlock of the managed services' subnet where it is known.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-db-clients-egress
+spec:
+  podSelector:
+    matchLabels:
+      nodejs-react/db-client: "true"
+  policyTypes: ["Egress"]
+  egress:
+    - ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 6379
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-api-smtp-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: api
+  policyTypes: ["Egress"]
+  egress:
+    - ports:
+        - protocol: TCP
+          port: 25
+        - protocol: TCP
+          port: 465
+        - protocol: TCP
+          port: 587
+        - protocol: TCP
+          port: 1025
+        - protocol: TCP
+          port: 2525

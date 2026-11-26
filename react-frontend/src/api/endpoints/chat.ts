@@ -47,8 +47,14 @@ export const chatApi = {
     http.post<Resource<ChatMessage>>(`/chat/rooms/${roomId}/messages`, { body }).then((r) => r.data),
   deleteMessage: (id: number) => http.delete(`/chat/messages/${id}`),
 
-  /** Members who can chat; with a room, only those who may enter it */
-  members: (roomId?: number) => http.get<{ data: ChatMember[] }>('/chat/members', { room: roomId }).then((r) => r.data),
+  /**
+   * Members who can chat; with a room, only those who may enter it. Capped (administrators
+   * first, then by name): `total` is the full count, `search` narrows by name.
+   */
+  members: (roomId?: number, search?: string) =>
+    http
+      .get<{ data: ChatMember[]; meta: { total: number; limit: number } }>('/chat/members', { room: roomId, search })
+      .then((r) => ({ members: r.data, total: r.meta.total })),
 
   mutes: () => http.get<{ data: ChatMute[] }>('/chat/mutes').then((r) => r.data),
   mute: (payload: ChatMutePayload) => http.post<Resource<ChatMute>>('/chat/mutes', payload).then((r) => r.data),

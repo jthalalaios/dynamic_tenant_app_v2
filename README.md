@@ -164,6 +164,8 @@ docker compose exec nodejs-app npm test               # backend tests
 docker compose exec nodejs-app npm run type-check     # backend type-check
 docker compose exec react-frontend npm run build      # frontend type-check + build
 docker compose logs -f nodejs-app                     # API logs
+docker compose exec nodejs-app npm run test:cluster   # two realtime nodes over the real Redis
+docker compose exec nodejs-app node src/cli.ts users:seed --count=100000   # volume data
 ```
 
 The API and the realtime server reload by themselves when the code changes in development.
@@ -174,6 +176,7 @@ The API and the realtime server reload by themselves when the code changes in de
 .
 ├── docker-compose.yml
 ├── configuration/          # Dockerfiles, nginx, postgres init
+├── k8s/                    # Kubernetes: base + local (kind) / production overlays
 ├── nodejs-app/             # Fastify API, Socket.IO server, migrations, tests
 │   └── src/
 │       ├── http/           # routes, validation, middleware
@@ -199,6 +202,15 @@ The full reference is in **[docs/DOCUMENTATION.md](docs/DOCUMENTATION.md)**. It 
 - realtime channels and the API endpoint overview
 - CLI commands and scheduled tasks
 - design notes
+
+## Kubernetes
+
+**[k8s/README.md](k8s/README.md)** covers Kustomize manifests that run the API, the websocket tier and the SPA horizontally scaled behind a Gateway API load balancer:
+
+- Redis pub/sub between realtime replicas, with no sticky sessions needed.
+- Autoscaling, disruption budgets and zero-downtime rollouts.
+- Pod Security `restricted` and default-deny NetworkPolicies.
+- A local kind walkthrough that seeds 100 000 members.
 
 ## Before deploying to production
 

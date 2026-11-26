@@ -43,7 +43,14 @@ export async function issueToken(user: User, name = config.tenancy.auth.tokenNam
  * The user and token id behind a bearer token, or null when the token is malformed,
  * badly signed, expired or revoked, or its user no longer exists.
  */
-export async function authenticateToken(token: string): Promise<{ user: User; tokenId: string } | null> {
+export interface AuthenticatedToken {
+  user: User
+  tokenId: string
+  /** When the token stops being valid (long-lived websockets are closed at that moment) */
+  expiresAt: Date
+}
+
+export async function authenticateToken(token: string): Promise<AuthenticatedToken | null> {
   let jti: string | undefined
   let subject: string | undefined
 
@@ -61,13 +68,16 @@ export async function authenticateToken(token: string): Promise<{ user: User; to
     .selectFrom('access_tokens')
     .innerJoin('users', 'users.id', 'access_tokens.user_id')
     .selectAll('users')
+    .select('access_tokens.expires_at as token_expires_at')
     .where('access_tokens.id', '=', jti)
     .where('access_tokens.user_id', '=', Number(subject))
     .where('access_tokens.revoked', '=', false)
     .where('access_tokens.expires_at', '>', new Date())
     .executeTakeFirst()
 
-  return row ? { user: row, tokenId: jti } : null
+  if (!row) return null
+  const { token_expires_at, ...user } = row
+  return { user, tokenId: jti, expiresAt: new Date(token_expires_at) }
 }
 
 export async function revokeToken(id: string, executor: Executor = db()): Promise<void> {

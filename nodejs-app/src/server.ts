@@ -1,6 +1,7 @@
 import { buildApp } from './app.ts'
 import { config } from './config/index.ts'
 import { closeDatabase } from './db/database.ts'
+import { startDraining } from './http/routes/web.ts'
 import { startScheduler } from './scheduler.ts'
 import { appKey } from './support/hash.ts'
 import { closeRedis } from './support/redis.ts'
@@ -20,7 +21,10 @@ async function shutdown(signal: string): Promise<void> {
   if (stopping) return
   stopping = true
   app.log.info(`${signal} received, shutting down...`)
+  // Readiness fails first; Kubernetes' preStop delay has already let endpoints update
+  startDraining()
   stopScheduler()
+  // Stops accepting connections and waits for in-flight requests
   await app.close()
   await Promise.allSettled([closeDatabase(), closeRedis()])
   process.exit(0)

@@ -8,10 +8,11 @@ import { permissionScopes, type TenantType } from '../../domain/enums.ts'
 import { createRole, deleteRole, updateRole } from '../../services/admin/roleService.ts'
 import { createTeamMember, deleteTeamMember, updateTeamMember } from '../../services/admin/userService.ts'
 import { requireTenant, type Ctx } from '../../support/context.ts'
+import { DIRECTORY_COUNT_TTL_SECONDS, directoryCountKey } from '../../support/listCache.ts'
 import { actor, body, created, idParam, noContent, orNotFound, query, searchTerm } from '../helpers.ts'
 import { featureGuards, permission } from '../middleware.ts'
-import { paginate } from '../pagination.ts'
-import { permissionResource, roleResource, userResource } from '../resources.ts'
+import { containsPattern, cursorPaginate, paginate, wantsCursor, type KeysetColumn } from '../pagination.ts'
+import { permissionResource, roleResource, userResource, type RoleSummary } from '../resources.ts'
 import {
   array,
   boolean,
@@ -36,14 +37,28 @@ import {
 /**
  * Administration: available to every tenant type, gated by users.* / roles.* permissions.
  */
-async function rolesByUser(userIds: number[]): Promise<Map<number, Role[]>> {
-  const byUser = new Map<number, Role[]>()
+
+/**
+ * Columns the team list actually serialises. Never `select *` on users for a list:
+ * it would drag every password hash out of the database for nothing (and into memory
+ * and logs), and wider rows mean more I/O per page.
+ */
+const USER_LIST_COLUMNS = ['users.id', 'users.name', 'users.email', 'users.timezone', 'users.locale', 'users.is_active', 'users.last_login_at', 'users.created_at'] as const
+const ROLE_SUMMARY_COLUMNS = ['roles.id', 'roles.name', 'roles.slug', 'roles.description', 'roles.is_admin', 'roles.is_system'] as const
+
+/** The team list sorts by name, then id: the order of the users (tenant_id, name, id) index */
+const USER_KEYSET: KeysetColumn<{ name: string; id: number }>[] = [
+  { column: 'users.name', type: 'string', value: (row) => row.name },
+  { column: 'users.id', type: 'number', value: (row) => row.id }
+]
+async function rolesByUser(userIds: number[]): Promise<Map<number, RoleSummary[]>> {
+  const byUser = new Map<number, RoleSummary[]>()
   if (!userIds.length) return byUser
 
   const rows = await db()
     .selectFrom('roles')
     .innerJoin('role_user', 'role_user.role_id', 'roles.id')
-    .selectAll('roles')
+    .select(ROLE_SUMMARY_COLUMNS)
     .select('role_user.user_id')
     .where('role_user.user_id', 'in', userIds)
     .orderBy('roles.id')
@@ -131,16 +146,39 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
     const term = searchTerm(request)
     const roleId = query(request).role_id
 
-    let q = db().selectFrom('users').selectAll().where('tenant_id', '=', requireTenant(ctx).id)
-    if (term) q = q.where((eb) => eb.or([eb('name', 'ilike', `%${term}%`), eb('email', 'ilike', `%${term}%`)]))
-    if (roleId !== undefined && roleId !== null && roleId !== '') {
-      const id = isIntegerLike(roleId) ? Number(roleId) : 0
-      q = q.where((eb) => eb.exists(eb.selectFrom('role_user').select('role_id').whereRef('role_user.user_id', '=', 'users.id').where('role_user.role_id', '=', id)))
+    const tenantId = requireTenant(ctx).id
+    const role = roleId !== undefined && roleId !== null && roleId !== '' ? (isIntegerLike(roleId) ? Number(roleId) : 0) : null
+
+    let q = db().selectFrom('users').select(USER_LIST_COLUMNS).where('users.tenant_id', '=', tenantId)
+    if (term) {
+      const pattern = containsPattern(term)
+      q = q.where((eb) => eb.or([eb('users.name', 'ilike', pattern), eb('users.email', 'ilike', pattern)]))
+    }
+    if (role !== null) {
+      q = q.where((eb) => eb.exists(eb.selectFrom('role_user').select('role_id').whereRef('role_user.user_id', '=', 'users.id').where('role_user.role_id', '=', role)))
     }
 
-    return paginate(request, q.orderBy('name').orderBy('id'), async (users) => {
+    const serialize = async (users: Awaited<ReturnType<typeof q.execute>>) => {
       const roles = await rolesByUser(users.map((u) => u.id))
       return users.map((user) => userResource(ctx, user, roles.get(user.id) ?? []))
+    }
+
+    // ?cursor= (empty for the first page): keyset pages, constant cost at any depth
+    if (wantsCursor(request)) return cursorPaginate(request, q, USER_KEYSET, serialize)
+
+    const ordered = q.orderBy('users.name').orderBy('users.id')
+    return paginate(request, ordered, serialize, {
+      countKey: await directoryCountKey(tenantId, 'admin.users', { search: term, role_id: role }),
+      countTtlSeconds: DIRECTORY_COUNT_TTL_SECONDS,
+      // Deferred join: page 3 000 of 100k members walks the index only, then reads 15 rows
+      fetchPage: (limit, offset) =>
+        db()
+          .selectFrom('users')
+          .select(USER_LIST_COLUMNS)
+          .where('users.id', 'in', ordered.clearSelect().select('users.id').limit(limit).offset(offset))
+          .orderBy('users.name')
+          .orderBy('users.id')
+          .execute()
     })
   })
 

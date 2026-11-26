@@ -117,6 +117,20 @@ class PresenceChannel extends Channel {
   }
 }
 
+/**
+ * VITE_REALTIME_TRANSPORTS (build time): "websocket,polling" by default. Kubernetes builds
+ * use "websocket": one TCP connection per client, which any load balancer keeps on a single
+ * replica. Long-polling spreads one session over many HTTP requests and would need
+ * sticky sessions in front of several replicas. Must match the server's REALTIME_TRANSPORTS.
+ */
+const transports = (() => {
+  const configured = (import.meta.env.VITE_REALTIME_TRANSPORTS ?? '')
+    .split(',')
+    .map((t) => t.trim())
+    .filter((t): t is 'websocket' | 'polling' => t === 'websocket' || t === 'polling')
+  return configured.length ? configured : (['websocket', 'polling'] as ('websocket' | 'polling')[])
+})()
+
 class RealtimeClient {
   private readonly socket: Socket
   private readonly channels = new Map<string, Channel>()
@@ -126,7 +140,7 @@ class RealtimeClient {
   constructor(url: string) {
     this.socket = io(url, {
       path: '/socket.io',
-      transports: ['websocket', 'polling'],
+      transports,
       // A function, so every (re)connect sends the current token
       auth: (callback) => callback({ token: hooks.getToken(), theme: hooks.getTheme() })
     })
@@ -137,7 +151,19 @@ class RealtimeClient {
       this.connectedListeners.forEach((callback) => callback())
     })
 
-    this.socket.on('disconnect', () => setStatus('reconnecting'))
+    this.socket.on('disconnect', (reason) => {
+      setStatus('reconnecting')
+      // The server closed us on purpose (access changed, token revoked or expired, or the
+      // replica is shutting down): socket.io does not retry those. Come back after a random
+      // delay, so a workspace-wide change does not reconnect everyone in the same instant;
+      // the handshake then re-checks the session and every channel is authorised again.
+      if (reason === 'io server disconnect' && !this.retry) {
+        this.retry = setTimeout(() => {
+          this.retry = null
+          this.socket.connect()
+        }, 1_000 + Math.random() * 4_000)
+      }
+    })
     this.socket.io.on('reconnect_attempt', () => setStatus('reconnecting'))
 
     this.socket.on('connect_error', () => {
@@ -205,7 +231,9 @@ class RealtimeClient {
   }
 }
 
-const url = (import.meta.env.VITE_REALTIME_URL ?? '').replace(/\/+$/, '')
+/** VITE_REALTIME_URL: an absolute URL, or "/" for the page's own origin (one host behind a load balancer) */
+const configuredUrl = (import.meta.env.VITE_REALTIME_URL ?? '').trim()
+const url = configuredUrl === '/' ? window.location.origin : configuredUrl.replace(/\/+$/, '')
 let client: RealtimeClient | null = null
 const pendingConnected = new Set<() => void>()
 

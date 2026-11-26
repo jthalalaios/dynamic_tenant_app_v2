@@ -5,6 +5,7 @@ import { closeDatabase, db } from './db/database.ts'
 import { isFreshDatabase, migrateToLatest } from './db/migrator.ts'
 import { runDatabaseSeeder } from './seeders/databaseSeeder.ts'
 import { runChatDemoSeeder } from './seeders/chatDemoSeeder.ts'
+import { seedLoadUsers } from './seeders/loadUsersSeeder.ts'
 import { purgeTokens } from './services/auth/tokens.ts'
 import { closeStale } from './services/doctor/presence.ts'
 import { closeRedis } from './support/redis.ts'
@@ -19,6 +20,8 @@ import { closeRedis } from './support/redis.ts'
  *          [--roles]                      also reset every tenant's system roles to the config
  *   node src/cli.ts db:seed               permissions + demo data (outside production)
  *          [--class=ChatDemoSeeder]       only the demo chat rooms and messages (idempotent)
+ *   node src/cli.ts users:seed            load-test members spread over the theme workspaces
+ *          [--count=100000] [--batch=10000] [--force]   (--force: allowed with APP_ENV=production)
  *   node src/cli.ts presence:close-stale  close sessions whose heartbeat stopped
  *   node src/cli.ts tokens:purge          delete revoked / long expired access tokens
  *   node src/cli.ts key:generate          print a fresh APP_KEY
@@ -74,6 +77,12 @@ const commands: Record<string, () => Promise<void>> = {
     else if (which === undefined || which === 'DatabaseSeeder') await runDatabaseSeeder()
     else throw new Error(`Unknown seeder: ${which}`)
     console.info('Database seeded.')
+  },
+
+  'users:seed': async () => {
+    const count = Number(option('count') ?? 100_000)
+    const batch = option('batch')
+    await seedLoadUsers({ count, batchSize: batch ? Number(batch) : undefined, force: flag('force') })
   },
 
   'presence:close-stale': async () => {

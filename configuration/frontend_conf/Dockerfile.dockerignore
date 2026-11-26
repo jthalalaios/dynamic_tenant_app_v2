@@ -1,9 +1,15 @@
-# Build context is the repository root; only react-frontend sources are needed.
+# Docker only reads ignore files from the build-context root or from
+# "<Dockerfile>.dockerignore". The build context is the repository root.
 nodejs-app
-configuration
+k8s
+docs
 .env
 
-# Installed inside the image by "npm install"
+# Only the frontend's own nginx config is needed from configuration/
+configuration/*
+!configuration/frontend_conf
+
+# Installed inside the image by "npm ci" / "npm install"
 react-frontend/node_modules
 react-frontend/dist
 react-frontend/logs

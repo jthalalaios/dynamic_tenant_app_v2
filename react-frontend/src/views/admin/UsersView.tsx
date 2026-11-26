@@ -165,7 +165,9 @@ export default function UsersView() {
           rows={list.rows}
           first={list.first}
           loading={list.loading}
-          rowsPerPageOptions={[15, 30, 50]}
+          rowsPerPageOptions={[15, 30, 50, 100]}
+          paginatorTemplate="FirstPageLink PrevPageLink PageLinks NextPageLink LastPageLink RowsPerPageDropdown CurrentPageReport"
+          currentPageReportTemplate={t('common.pageReport')}
           dataKey="id"
           stripedRows
           onPage={list.onPage}

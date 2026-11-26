@@ -1,6 +1,6 @@
 import { config } from './config/index.ts'
 import { closeDatabase } from './db/database.ts'
-import { attachRealtime, createRealtimeHttpServer } from './realtime/server.ts'
+import { attachRealtime, closeRealtime, createRealtimeHttpServer, startDraining } from './realtime/server.ts'
 import { closeRedis } from './support/redis.ts'
 
 /**
@@ -18,7 +18,10 @@ async function shutdown(signal: string): Promise<void> {
   if (stopping) return
   stopping = true
   console.info(`[realtime] ${signal} received, closing connections...`)
-  await new Promise<void>((resolve) => io.close(() => resolve()))
+  startDraining()
+  // Clients reconnect on their own and the load balancer sends them to another replica;
+  // they then resync what they missed from the API
+  await closeRealtime(io)
   await Promise.allSettled([closeDatabase(), closeRedis()])
   process.exit(0)
 }

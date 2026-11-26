@@ -20,9 +20,12 @@ import {
 import { card } from '../../services/chat/directory.ts'
 import { activeMuteResources, mute, muteResource, unmute } from '../../services/chat/moderation.ts'
 import { accessibleRoom, findAccessibleRoom } from '../../services/chat/rooms.ts'
+import { cache } from '../../support/cache.ts'
 import { requireTenant, requireUser } from '../../support/context.ts'
+import { DIRECTORY_COUNT_TTL_SECONDS, directoryCountKey } from '../../support/listCache.ts'
 import { actor, body, created, idParam, noContent, orNotFound, query } from '../helpers.ts'
 import { featureGuards, permission, throttle } from '../middleware.ts'
+import { containsPattern } from '../pagination.ts'
 import { chatMessageResource } from '../resources.ts'
 import {
   array,
@@ -40,6 +43,9 @@ import {
   unique,
   validate
 } from '../validation.ts'
+
+const MEMBERS_DEFAULT_LIMIT = 100
+const MEMBERS_MAX_LIMIT = 200
 
 /**
  * Live chat: available to every tenant type. Realtime events go through the
@@ -163,11 +169,21 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
    * Active team members who can use the chat (administrators, or a role granting chat.view);
    * with `?room={id}`, only those who may enter that room. Online status comes from the
    * room's presence channel, not from here.
+   *
+   * A workspace can have tens of thousands of members, so the list is capped
+   * (`?limit=`, default 100, max 200), administrators first, then by name, and can be
+   * narrowed with `?search=`. `meta.total` is the full count (cached per directory version).
    */
   app.get('/chat/members', { preHandler: guards }, async (request) => {
     const ctx = request.ctx
     const tenant = requireTenant(ctx)
-    const data = await validate(ctx, query(request), { room: [nullable, integer] })
+    const data = await validate(ctx, query(request), {
+      room: [nullable, integer],
+      search: [sometimes, nullable, string, max(120)],
+      limit: [sometimes, nullable, integer, min(1), max(MEMBERS_MAX_LIMIT)]
+    })
+    const limit = data.limit !== undefined && data.limit !== null ? Number(data.limit) : MEMBERS_DEFAULT_LIMIT
+    const search = typeof data.search === 'string' && data.search !== '' ? data.search : null
     const target = data.room !== undefined && data.room !== null ? orNotFound(ctx, await accessibleRoom(ctx, requireUser(ctx), data.room)) : null
 
     const roomRoleIds = target?.audience === 'roles'
@@ -228,8 +244,48 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
       )
     }
 
-    const members = await q.orderBy('users.name').orderBy('users.id').execute()
-    return { data: await Promise.all(members.map((m) => card(ctx, m))) }
+    if (search) q = q.where('users.name', 'ilike', containsPattern(search))
+
+    const countKey = await directoryCountKey(tenant.id, 'chat.members', {
+      room: target?.id,
+      // The room's audience is part of the filter: editing it touches updated_at
+      audience: target ? `${target.audience}@${new Date(target.updated_at).getTime()}` : null,
+      search
+    })
+    const cachedTotal = await cache().get<number>(countKey)
+
+    const [members, total] = await Promise.all([
+      q
+        .select((eb) =>
+          eb
+            .exists(
+              eb
+                .selectFrom('role_user as ru')
+                .innerJoin('roles as r', 'r.id', 'ru.role_id')
+                .select('r.id')
+                .whereRef('ru.user_id', '=', 'users.id')
+                .where('r.is_admin', '=', true)
+            )
+            .as('is_admin_member')
+        )
+        .orderBy('is_admin_member', 'desc')
+        .orderBy('users.name')
+        .orderBy('users.id')
+        .limit(limit)
+        .execute(),
+      cachedTotal ??
+        q
+          .clearSelect()
+          .select((eb) => eb.fn.countAll<number>().as('total'))
+          .executeTakeFirst()
+          .then((row) => Number(row?.total ?? 0))
+    ])
+    if (cachedTotal === null) await cache().put(countKey, total, DIRECTORY_COUNT_TTL_SECONDS)
+
+    return {
+      data: await Promise.all(members.map((m) => card(ctx, { id: m.id, name: m.name }))),
+      meta: { total, limit }
+    }
   })
 
   app.get('/chat/mutes', { preHandler: guards }, async (request) => ({
